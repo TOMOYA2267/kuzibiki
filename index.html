@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>古賀竟成館同窓会 大抽選会</title>
+<style>
+:root{
+  --night:#141a3a; --panel:#1b2350; --line:#2f3a78;
+  --gold:#f5b731; --gold-hi:#ffe09a; --gold-lo:#bf7a10;
+  --rose:#e2607c; --rose-dim:#8d3c55;
+  --text:#eef1fb; --mist:#98a1cd; --ink:#10152f;
+  --num:"Arial Black","Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box;}
+html{height:100%;}
+body{
+  margin:0; min-height:100%;
+  background:radial-gradient(130% 95% at 50% -10%, #232c66 0%, var(--night) 58%, #0e1330 100%);
+  background-attachment:fixed;
+  color:var(--text);
+  font-family:"Hiragino Kaku Gothic ProN","Yu Gothic Medium","Yu Gothic","Noto Sans JP","Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+  display:flex; flex-direction:column;
+}
+
+/* ---------- 操作バー ---------- */
+.bar{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid rgba(255,255,255,.07);flex-wrap:wrap;}
+.bar .spacer{flex:1;}
+.count{font-size:.86rem;color:var(--mist);}
+.count b{font-family:var(--num);color:var(--text);font-size:1.15rem;margin:0 .15em;}
+.entrants{font-size:.95rem;color:var(--mist);}
+.entrants b{font-family:var(--num);color:var(--text);font-size:1.6rem;margin:0 .2em;font-variant-numeric:tabular-nums;}
+.range-set{display:flex;align-items:center;gap:6px;font-size:.86rem;color:var(--mist);}
+.tool{
+  appearance:none;background:transparent;border:1px solid var(--line);color:var(--mist);
+  border-radius:999px;padding:7px 15px;font:inherit;font-size:.86rem;cursor:pointer;
+  transition:color .15s,border-color .15s,background .15s;
+}
+.tool:hover:not(:disabled){color:var(--text);border-color:var(--gold);}
+.tool:disabled{opacity:.35;cursor:not-allowed;}
+.tool[aria-pressed="true"]{background:rgba(245,183,49,.16);color:var(--gold-hi);border-color:var(--gold);}
+.numfield{
+  width:78px;text-align:center;padding:7px 8px;border-radius:8px;border:1px solid var(--line);
+  background:rgba(255,255,255,.04);color:var(--text);font:inherit;font-size:.95rem;font-variant-numeric:tabular-nums;
+}
+.numfield:disabled{opacity:.4;}
+:focus-visible{outline:3px solid var(--gold-hi);outline-offset:3px;}
+
+/* ---------- 除外パネル ---------- */
+.drawer{
+  display:none;padding:16px 20px 18px;gap:12px;
+  border-bottom:1px solid rgba(255,255,255,.07);
+  background:rgba(0,0,0,.18);
+  flex-direction:column;
+}
+.drawer.open{display:flex;}
+.drawer-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;}
+.drawer label{font-size:.86rem;color:var(--mist);}
+.textfield{
+  flex:1 1 240px;max-width:400px;padding:8px 12px;border-radius:9px;
+  border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--text);
+  font:inherit;font-size:.95rem;
+}
+.hint{font-size:.78rem;color:var(--mist);line-height:1.7;margin:0;}
+.exlist{display:flex;gap:7px;flex-wrap:wrap;align-items:center;}
+.exchip{
+  font-family:var(--num);font-size:.92rem;font-variant-numeric:tabular-nums;
+  padding:5px 9px 5px 12px;border-radius:999px;border:1px dashed var(--line);
+  background:transparent;color:var(--mist);cursor:pointer;font-weight:400;
+}
+.exchip:hover{border-color:var(--rose);color:var(--rose);}
+.exchip::after{content:" ×";opacity:.7;}
+
+/* ---------- レイアウト ---------- */
+.stage{flex:1;display:flex;gap:clamp(20px,3.5vw,56px);align-items:center;padding:clamp(16px,3vw,40px);}
+.side-ball{flex:0 1 46%;display:flex;flex-direction:column;align-items:center;gap:clamp(14px,2.2vh,26px);min-width:0;}
+.side-board{flex:1 1 54%;min-width:0;max-height:70vh;overflow-y:auto;}
+.stage.solo{justify-content:center;}
+.stage.solo .side-ball{flex:1 1 100%;}
+.stage.solo .side-board{display:none;}
+.stage.solo .ball{width:clamp(250px,40vw,540px);}
+
+/* ---------- ボール ---------- */
+.ball{
+  position:relative;width:clamp(230px,31vw,440px);aspect-ratio:1;border-radius:50%;
+  display:grid;place-items:center;
+  background:radial-gradient(circle at 33% 26%, var(--gold-hi) 0%, var(--gold) 42%, var(--gold-lo) 100%);
+  box-shadow:0 26px 60px -18px rgba(0,0,0,.72), inset 0 -16px 34px rgba(0,0,0,.2);
+  color:var(--ink);transition:transform .18s ease-out;
+  cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;
+}
+.ball.done{cursor:default;}
+.ball.empty{background:none;border:2px dashed var(--line);box-shadow:none;color:var(--mist);}
+.ball.pop{animation:pop .42s cubic-bezier(.22,1.4,.4,1);}
+@keyframes pop{0%{transform:scale(.88);}60%{transform:scale(1.04);}100%{transform:scale(1);}}
+.ball-inner{text-align:center;line-height:1;padding:0 8px;}
+.ball-num{font-family:var(--num);font-size:clamp(5rem,16vw,15rem);letter-spacing:-.05em;font-variant-numeric:tabular-nums;}
+.ball-num.long{font-size:clamp(3.6rem,11vw,10.5rem);}
+.ball-hint{font-size:clamp(.85rem,1.3vw,1.05rem);line-height:1.8;color:var(--mist);}
+
+/* ---------- 直前 ---------- */
+.recent{display:flex;align-items:center;gap:9px;min-height:44px;flex-wrap:wrap;justify-content:center;}
+.recent-label{font-size:.8rem;color:var(--mist);letter-spacing:.08em;}
+.chip{
+  font-family:var(--num);font-size:clamp(1rem,1.5vw,1.35rem);padding:5px 13px;border-radius:999px;
+  border:1px solid var(--rose-dim);color:var(--rose);font-variant-numeric:tabular-nums;
+}
+.recent:empty{display:none;}
+
+/* ---------- 見出しと状態表示 ---------- */
+.event-title{
+  font-family:"Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif JP",serif;
+  font-size:clamp(1.05rem,2.5vw,2.1rem);font-weight:500;
+  letter-spacing:.18em;text-indent:.18em;
+  color:#e6d5ab;text-align:center;margin:0;line-height:1.5;
+}
+.status{
+  font-size:clamp(.85rem,1.4vw,1.1rem);color:var(--mist);
+  letter-spacing:.08em;min-height:1.6em;text-align:center;
+}
+
+/* ---------- 番号ボード ---------- */
+.board{display:grid;gap:clamp(3px,.45vw,7px);width:100%;}
+.cell{
+  aspect-ratio:1;display:grid;place-items:center;border-radius:7px;
+  background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06);color:#6b74a6;
+  font-family:var(--num);font-size:clamp(.62rem,1.15vw,1.3rem);font-variant-numeric:tabular-nums;
+  cursor:pointer;transition:background .25s,color .25s,border-color .25s;
+}
+.cell:hover{border-color:var(--mist);}
+.cell.hit{background:var(--rose);border-color:var(--rose);color:#2a0d17;}
+.cell.now{background:var(--gold);border-color:var(--gold-hi);color:var(--ink);box-shadow:0 0 0 3px rgba(245,183,49,.28);}
+.cell.out{
+  background:transparent;border-style:dashed;border-color:rgba(255,255,255,.1);
+  color:#414970;text-decoration:line-through;
+}
+.cell.blank{visibility:hidden;pointer-events:none;}
+
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
+
+@media (max-width:900px){
+  .stage{flex-direction:column;align-items:stretch;}
+  .side-ball,.side-board{flex:none;}
+  .side-ball{order:1;}
+  .side-board{order:2;max-height:none;}
+}
+@media (prefers-reduced-motion:reduce){
+  .ball.pop{animation:none;}
+  .cell{transition:none;}
+}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <span class="entrants">参加者 <b id="entrants">75</b> 人　抽選済み <b id="doneCount">0</b> 本</span>
+  <span class="spacer"></span>
+  <span class="range-set">
+    <label for="from">番号</label>
+    <input class="numfield" id="from" type="number" value="1" min="1" max="99999" inputmode="numeric">
+    <span>〜</span>
+    <input class="numfield" id="to" type="number" value="75" min="1" max="99999" inputmode="numeric">
+  </span>
+  <button class="tool" id="exToggle" aria-pressed="false" aria-expanded="false">除外</button>
+  <button class="tool" id="hide" aria-pressed="false">出た番号を隠す</button>
+  <button class="tool" id="sound" aria-pressed="true">音</button>
+  <button class="tool" id="undo" disabled>1つ戻す</button>
+  <button class="tool" id="reset">最初から</button>
+  <button class="tool" id="full">全画面</button>
+</div>
+
+<div class="drawer" id="drawer">
+  <span class="count">まだ引いていない番号 <b id="left">75</b></span>
+  <div class="drawer-row">
+    <label for="exInput">くじから外す番号</label>
+    <input class="textfield" id="exInput" type="text" placeholder="例: 12, 30, 44-48" autocomplete="off">
+    <button class="tool" id="exAdd">外す</button>
+    <span class="spacer"></span>
+    <button class="tool" id="exClear">すべて戻す</button>
+  </div>
+  <div class="exlist" id="exList"></div>
+  <p class="hint">カンマ区切りで複数、<b>44-48</b> のように範囲でも指定できます。番号ボードのマスを直接クリックしても外せます。外した番号をもう一度入れるには、上の札か該当のマスを押してください。</p>
+</div>
+
+<div class="stage" id="stage">
+  <div class="side-ball">
+    <p class="event-title">古賀竟成館同窓会 大抽選会</p>
+    <div class="ball empty" id="ball" role="button" tabindex="0" aria-label="くじを引く"><div class="ball-inner" id="ballInner"></div></div>
+    <span class="status" id="status"></span>
+    <div class="recent" id="recent"></div>
+  </div>
+  <div class="side-board" id="sideBoard"><div class="board" id="board"></div></div>
+</div>
+
+<p class="sr" id="live" aria-live="polite"></p>
+
+<script>
+(function(){
+  var LIMIT = 2000;
+  var el = {};
+  ['stage','ball','ballInner','board','recent','status','undo','reset','sound','hide','full',
+   'from','to','left','entrants','doneCount','live','drawer','exToggle','exInput','exAdd','exClear','exList']
+    .forEach(function(id){ el[id] = document.getElementById(id); });
+
+  var state = { from:1, to:75, drawn:[], excluded:{}, rolling:false, sound:true, hide:false };
+  var cells = {};
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---- 音（その場で合成するので音源ファイル不要） ---- */
+  var ac = null;
+  function audio(){
+    if(!state.sound) return null;
+    if(!ac){ try{ ac = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ return null; } }
+    if(ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function beep(freq, dur, vol, type){
+    var c = audio(); if(!c) return;
+    var o = c.createOscillator(), g = c.createGain();
+    o.type = type || 'triangle';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+    o.connect(g); g.connect(c.destination);
+    o.start(); o.stop(c.currentTime + dur);
+  }
+  function tick(){ beep(1150 + Math.random()*260, 0.035, 0.07, 'square'); }
+  function fanfare(){
+    [[660,0],[880,90],[1320,190]].forEach(function(n){
+      setTimeout(function(){ beep(n[0], 0.3, 0.13, 'triangle'); }, n[1]);
+    });
+  }
+
+  /* ---- 状態の計算 ---- */
+  function size(){ return state.to - state.from + 1; }
+  function isDrawn(n){ return state.drawn.indexOf(n) !== -1; }
+  function isOut(n){ return !!state.excluded[n]; }
+  function exKeys(){
+    return Object.keys(state.excluded).map(Number).sort(function(a,b){ return a-b; });
+  }
+  function available(){
+    var a = [];
+    for(var n = state.from; n <= state.to; n++){ if(!isDrawn(n) && !isOut(n)) a.push(n); }
+    return a;
+  }
+
+  /* ---- 除外 ---- */
+  function normalize(s){
+    return s.replace(/[０-９]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+            .replace(/[〜～ー–—]/g, '-')
+            .replace(/[、，]/g, ',');
+  }
+  function addExclusions(text){
+    var parts = normalize(text).split(/[,\s]+/), added = 0;
+    parts.forEach(function(p){
+      if(!p) return;
+      var m = p.match(/^(\d+)(?:-(\d+))?$/);
+      if(!m) return;
+      var a = parseInt(m[1],10), b = m[2] ? parseInt(m[2],10) : a;
+      if(b < a){ var t = a; a = b; b = t; }
+      for(var n = a; n <= b; n++){
+        if(n >= state.from && n <= state.to && !state.excluded[n]){ state.excluded[n] = true; added++; }
+      }
+    });
+    return added;
+  }
+  function toggleExclusion(n){
+    if(state.excluded[n]) delete state.excluded[n];
+    else state.excluded[n] = true;
+    refresh();
+  }
+  function paintExList(){
+    el.exList.innerHTML = '';
+    var keys = exKeys();
+    if(!keys.length){
+      var p = document.createElement('span');
+      p.className = 'hint';
+      p.textContent = '外している番号はまだありません。';
+      el.exList.appendChild(p);
+      return;
+    }
+    keys.forEach(function(n){
+      var b = document.createElement('button');
+      b.className = 'exchip';
+      b.type = 'button';
+      b.textContent = n;
+      b.title = n + ' をくじに戻す';
+      b.addEventListener('click', function(){ toggleExclusion(n); });
+      el.exList.appendChild(b);
+    });
+  }
+
+  /* ---- 番号ボード ---- */
+  function buildBoard(){
+    el.board.innerHTML = '';
+    cells = {};
+    if(state.hide) return;
+    var cols = size() > 400 ? 25 : (size() > 150 ? 20 : 15);
+    el.board.style.gridTemplateColumns = 'repeat(' + cols + ',1fr)';
+    var rows = Math.ceil(size() / cols);
+    for(var r = 0; r < rows; r++){
+      for(var c = 0; c < cols; c++){
+        var n = state.from + r * cols + c;
+        var over = n > state.to;
+        var d = document.createElement('div');
+        d.className = 'cell' + (over ? ' blank' : '');
+        d.textContent = over ? '' : n;
+        if(!over){
+          d.title = n + ' をくじから外す / 戻す';
+          (function(num){ d.addEventListener('click', function(){ toggleExclusion(num); }); })(n);
+          cells[n] = d;
+        }
+        el.board.appendChild(d);
+      }
+    }
+    paintBoard();
+  }
+  function paintBoard(){
+    if(state.hide) return;
+    var cur = state.drawn[state.drawn.length - 1];
+    for(var k in cells){
+      var n = Number(k), cls = 'cell';
+      if(n === cur) cls += ' now';
+      else if(isDrawn(n)) cls += ' hit';
+      else if(isOut(n)) cls += ' out';
+      cells[k].className = cls;
+    }
+  }
+  function paintRecent(){
+    el.recent.innerHTML = '';
+    if(state.hide) return;
+    var prev = state.drawn.slice(0, -1).slice(-6).reverse();
+    if(!prev.length) return;
+    var lab = document.createElement('span');
+    lab.className = 'recent-label';
+    lab.textContent = '直前';
+    el.recent.appendChild(lab);
+    prev.forEach(function(n){
+      var s = document.createElement('span');
+      s.className = 'chip';
+      s.textContent = n;
+      el.recent.appendChild(s);
+    });
+  }
+
+  /* ---- ボール表示 ---- */
+  function showFace(n, settled){
+    el.ball.classList.remove('empty');
+    el.ballInner.innerHTML =
+      '<div class="ball-num' + (String(n).length > 3 ? ' long' : '') + '">' + n + '</div>';
+    if(settled && !reduce){
+      el.ball.classList.remove('pop');
+      void el.ball.offsetWidth;
+      el.ball.classList.add('pop');
+    }
+  }
+  function showIdle(){
+    el.ball.classList.add('empty');
+    el.ball.classList.remove('pop');
+    el.ballInner.innerHTML = '<p class="ball-hint">' + state.from + '〜' + state.to +
+      ' から引きます<br>ここを押してください</p>';
+  }
+
+  /* ---- 画面同期 ---- */
+  function refresh(){
+    paintBoard(); paintRecent(); paintExList();
+    var rest = available().length;
+    var valid = size() - exKeys().length;
+    el.left.textContent = rest;
+    el.entrants.textContent = valid;
+    el.exToggle.textContent = exKeys().length ? '除外 ' + exKeys().length : '除外';
+    el.undo.disabled = state.rolling || state.drawn.length === 0;
+    el.reset.disabled = state.rolling;
+    el.from.disabled = el.to.disabled = state.rolling || state.drawn.length > 0;
+    el.doneCount.textContent = state.drawn.length;
+    el.status.textContent = rest > 0 ? '' : (valid === 0 ? '引ける番号がありません' : '全部出ました');
+    el.ball.classList.toggle('done', rest === 0);
+    el.ball.setAttribute('aria-disabled', String(state.rolling || rest === 0));
+    el.stage.classList.toggle('solo', state.hide);
+  }
+
+  /* ---- 抽選 ---- */
+  function drawNumber(){
+    if(state.rolling) return;
+    var pool = available();
+    if(!pool.length) return;
+    var n = pool[Math.floor(Math.random() * pool.length)];
+    state.rolling = true;
+    refresh();
+
+    function settle(){
+      state.drawn.push(n);
+      state.rolling = false;
+      showFace(n, true);
+      refresh();
+      fanfare();
+      el.live.textContent = n + '番';
+    }
+    if(reduce){ settle(); return; }
+
+    var delay = 42;
+    (function roll(){
+      if(delay > 185){ settle(); return; }
+      showFace(pool[Math.floor(Math.random() * pool.length)], false);
+      tick();
+      delay *= 1.145;
+      setTimeout(roll, delay);
+    })();
+  }
+  function undo(){
+    if(state.rolling || !state.drawn.length) return;
+    state.drawn.pop();
+    var cur = state.drawn[state.drawn.length - 1];
+    if(cur) showFace(cur, false); else showIdle();
+    refresh();
+  }
+  function start(keepExclusions){
+    if(!keepExclusions) state.excluded = {};
+    state.drawn = [];
+    state.rolling = false;
+    buildBoard(); showIdle(); refresh();
+  }
+  function applyRange(){
+    var a = parseInt(el.from.value, 10), b = parseInt(el.to.value, 10);
+    if(isNaN(a) || isNaN(b) || a < 1 || b < a){ el.from.value = state.from; el.to.value = state.to; return; }
+    if(b - a + 1 > LIMIT){ b = a + LIMIT - 1; el.to.value = b; }
+    if(a === state.from && b === state.to) return;
+    state.from = a; state.to = b;
+    exKeys().forEach(function(n){ if(n < a || n > b) delete state.excluded[n]; });
+    start(true);
+  }
+
+  /* ---- 操作 ---- */
+  el.ball.addEventListener('click', drawNumber);
+  el.ball.addEventListener('keydown', function(e){
+    if(e.key === 'Enter'){ e.preventDefault(); drawNumber(); }
+  });
+  el.undo.addEventListener('click', undo);
+  el.reset.addEventListener('click', function(){
+    if(state.drawn.length && !confirm('出た番号をすべて消して、最初からやり直します。外した番号はそのまま残ります。')) return;
+    start(true);
+  });
+  el.from.addEventListener('change', applyRange);
+  el.to.addEventListener('change', applyRange);
+  el.exToggle.addEventListener('click', function(){
+    var open = el.drawer.classList.toggle('open');
+    el.exToggle.setAttribute('aria-pressed', String(open));
+    el.exToggle.setAttribute('aria-expanded', String(open));
+    if(open) el.exInput.focus();
+  });
+  function submitExclusions(){
+    var added = addExclusions(el.exInput.value);
+    el.exInput.value = '';
+    el.live.textContent = added ? added + '件をくじから外しました' : '外せる番号がありませんでした';
+    refresh();
+  }
+  el.exAdd.addEventListener('click', submitExclusions);
+  el.exInput.addEventListener('keydown', function(e){
+    if(e.key === 'Enter'){ e.preventDefault(); submitExclusions(); }
+  });
+  el.exClear.addEventListener('click', function(){
+    if(!exKeys().length) return;
+    state.excluded = {};
+    refresh();
+  });
+  el.hide.addEventListener('click', function(){
+    state.hide = !state.hide;
+    el.hide.setAttribute('aria-pressed', String(state.hide));
+    el.hide.textContent = state.hide ? '出た番号を表示' : '出た番号を隠す';
+    buildBoard(); refresh();
+  });
+  el.sound.addEventListener('click', function(){
+    state.sound = !state.sound;
+    el.sound.setAttribute('aria-pressed', String(state.sound));
+  });
+  el.full.addEventListener('click', function(){
+    try{
+      if(document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    }catch(e){}
+  });
+  document.addEventListener('keydown', function(e){
+    if(e.code === 'Space' || e.key === ' '){
+      if(/^(BUTTON|SELECT|INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+      e.preventDefault();
+      drawNumber();
+    }
+  });
+
+  start(false);
+})();
+</script>
+</body>
+</html>
