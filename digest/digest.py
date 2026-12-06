@@ -59,8 +59,8 @@ def require_ffmpeg() -> None:
         )
 
 
-def run(cmd: list[str]) -> None:
-    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+def run(cmd: list[str], cwd: str | None = None) -> None:
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=cwd)
     if res.returncode != 0:
         err = res.stderr.decode("utf-8", "replace").strip().splitlines()[-15:]
         sys.exit("エラー: ffmpeg が失敗しました\n  " + "\n  ".join(err))
@@ -261,6 +261,7 @@ class Clip:
     start: float
     end: float
     score: float = 0.0
+    text: str = ""   # このカットに出すテロップ
 
     @property
     def duration(self) -> float:
@@ -320,41 +321,186 @@ def select_clips(analyses: list[Analysis], target: float, clip_len: float,
 
 
 # --------------------------------------------------------------------------- #
+# テロップ
+# --------------------------------------------------------------------------- #
+FONT_CANDIDATES = [
+    # Windows
+    "C:/Windows/Fonts/BIZ-UDGothicB.ttc", "C:/Windows/Fonts/YuGothB.ttc",
+    "C:/Windows/Fonts/meiryob.ttc", "C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/msgothic.ttc",
+    # Mac
+    "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
+    # Linux
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
+    "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
+]
+
+
+def find_font(user_font: str | None) -> str:
+    if user_font:
+        if not os.path.exists(user_font):
+            sys.exit(f"エラー: フォント {user_font} が見つかりません")
+        return user_font
+    for f in FONT_CANDIDATES:
+        if os.path.exists(f):
+            return f
+    if shutil.which("fc-match"):
+        res = subprocess.run(["fc-match", "-f", "%{file}", "sans:lang=ja"], capture_output=True, text=True)
+        if res.returncode == 0 and os.path.exists(res.stdout.strip()):
+            return res.stdout.strip()
+    sys.exit("エラー: 日本語フォントが見つかりません。--font でフォントファイルを指定してください")
+
+
+@dataclass
+class Telop:
+    text: str
+    style: str      # "caption"（画面下）/ "title"（中央・大きめ）
+    start: float    # カット内での表示開始（秒）
+    end: float      # カット内での表示終了（秒）
+
+
+class TelopWriter:
+    """drawtext フィルタを組み立てる。
+
+    フォントと文字はすべて作業フォルダ内のファイルにして相対パスで渡すので、
+    Windows のドライブ名や日本語・記号を含む文字でもエスケープの心配がない。
+    """
+
+    def __init__(self, tmpdir: str, font: str, width: int, height: int, scale: float, box: bool):
+        self.tmpdir = tmpdir
+        self.w, self.h = width, height
+        self.scale = scale
+        self.box = box
+        ext = Path(font).suffix.lower() or ".ttf"
+        self.font = "font" + ext
+        dst = os.path.join(tmpdir, self.font)
+        try:
+            os.symlink(os.path.abspath(font), dst)
+        except (OSError, NotImplementedError):
+            shutil.copyfile(font, dst)
+        self.n = 0
+
+    def _textfile(self, line: str) -> str:
+        self.n += 1
+        name = f"t{self.n:04d}.txt"
+        with open(os.path.join(self.tmpdir, name), "w", encoding="utf-8") as f:
+            f.write(line)
+        return name
+
+    def filters(self, t: Telop) -> list[str]:
+        lines = [ln for ln in t.text.replace("\\n", "\n").splitlines() if ln.strip()]
+        if not lines:
+            return []
+        short = min(self.w, self.h)
+        if t.style == "title":
+            size = short * 0.085 * self.scale
+        else:
+            size = short * 0.058 * self.scale
+        # 長い行は画面幅に収まるよう縮める（全角 1 文字 ≒ フォントサイズ幅）
+        longest = max(sum(1.0 if ord(ch) > 0x2E7F else 0.55 for ch in ln) for ln in lines)
+        size = max(12, int(min(size, self.w * 0.9 / max(longest, 1))))
+        gap = size * 0.35
+        block = len(lines) * size + (len(lines) - 1) * gap
+        if t.style == "title":
+            top = (self.h - block) / 2
+        else:
+            top = self.h - block - self.h * 0.07
+        fd = min(0.3, (t.end - t.start) / 4)
+        a, b = t.start, t.end
+        alpha = (f"if(lt(t,{a + fd:.3f}),(t-{a:.3f})/{fd:.3f},"
+                 f"if(gt(t,{b - fd:.3f}),({b:.3f}-t)/{fd:.3f},1))") if fd > 0 else "1"
+        out = []
+        for i, ln in enumerate(lines):
+            y = top + i * (size + gap)
+            opts = [
+                f"fontfile={self.font}", f"textfile={self._textfile(ln)}", "expansion=none",
+                f"fontsize={size}", "fontcolor=white",
+                f"borderw={max(2, size // 12)}", "bordercolor=black@0.85",
+                f"shadowx={max(1, size // 20)}", f"shadowy={max(1, size // 20)}", "shadowcolor=black@0.5",
+                "x=(w-text_w)/2", f"y={y:.0f}",
+                f"enable='between(t,{a:.3f},{b:.3f})'", f"alpha='{alpha}'",
+            ]
+            if self.box and t.style == "caption":
+                opts += ["box=1", "boxcolor=black@0.45", f"boxborderw={max(4, size // 4)}"]
+            out.append("drawtext=" + ":".join(opts))
+        return out
+
+
+# --------------------------------------------------------------------------- #
 # 書き出し
 # --------------------------------------------------------------------------- #
 def render(clips: list[Clip], output: str, width: int, height: int, fps: float,
            fade: float, bgm: str | None, bgm_volume: float, mute_original: bool,
-           crf: int, preset: str) -> None:
+           crf: int, preset: str, title: str = "", ending: str = "",
+           title_secs: float = 3.5, card: bool = False, font: str | None = None,
+           telop_scale: float = 1.0, telop_box: bool = False) -> None:
     infos = {c.file: probe(c.file) for c in clips}
     tmpdir = tempfile.mkdtemp(prefix="digest_")
     try:
+        need_text = bool(title or ending or any(c.text.strip() for c in clips))
+        writer = (TelopWriter(tmpdir, find_font(font), width, height, telop_scale, telop_box)
+                  if need_text else None)
+        enc = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+               "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+
+        def card_part(name: str, text: str) -> str:
+            """黒い背景に文字だけのタイトル／エンディング画面"""
+            d = title_secs
+            fd = min(fade if fade > 0 else 0.5, d / 3)
+            vf = ",".join(writer.filters(Telop(text, "title", 0.0, d)) +
+                          [f"fade=t=in:st=0:d={fd:.3f}", f"fade=t=out:st={d - fd:.3f}:d={fd:.3f}"])
+            path = os.path.join(tmpdir, name)
+            run(["ffmpeg", "-y", "-v", "error",
+                 "-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps:.3f}:d={d:.3f}",
+                 "-f", "lavfi", "-t", f"{d:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+                 "-map", "0:v", "-map", "1:a", "-vf", vf + ",format=yuv420p", *enc,
+                 "-t", f"{d:.3f}", path], cwd=tmpdir)
+            return path
+
         parts = []
+        if title and card:
+            parts.append(card_part("part_0000_title.mp4", title))
+
         vf_base = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={fps:.3f},"
                    "format=yuv420p")
         for k, c in enumerate(clips, 1):
             d = c.duration
             fd = min(fade, d / 3)
-            vf = vf_base
+            filters = [vf_base]
+            telops = []
+            if title and not card and k == 1:
+                telops.append(Telop(title, "title", fd, min(d - fd, fd + title_secs)))
+            if ending and not card and k == len(clips):
+                telops.append(Telop(ending, "title", max(fd, d - fd - title_secs), d - fd))
+            if c.text.strip():
+                cap_end = d - fd
+                telops.append(Telop(c.text, "caption", fd, cap_end))
+            for t in telops:
+                if t.end - t.start > 0.2:
+                    filters += writer.filters(t)
             af = "aresample=48000,aformat=channel_layouts=stereo"
             if fd > 0:
-                vf += f",fade=t=in:st=0:d={fd:.3f},fade=t=out:st={d - fd:.3f}:d={fd:.3f}"
+                filters += [f"fade=t=in:st=0:d={fd:.3f}", f"fade=t=out:st={d - fd:.3f}:d={fd:.3f}"]
                 af += f",afade=t=in:st=0:d={fd:.3f},afade=t=out:st={d - fd:.3f}:d={fd:.3f}"
             part = os.path.join(tmpdir, f"part_{k:04d}.mp4")
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{c.start:.3f}", "-t", f"{d:.3f}", "-i", c.file]
+            src = os.path.abspath(c.file)
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{c.start:.3f}", "-t", f"{d:.3f}", "-i", src]
             if infos[c.file].has_audio:
                 cmd += ["-map", "0:v:0", "-map", "0:a:0"]
             else:
                 cmd += ["-f", "lavfi", "-t", f"{d:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
                         "-map", "0:v:0", "-map", "1:a:0"]
-            cmd += ["-vf", vf, "-af", af,
-                    "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-                    "-t", f"{d:.3f}", part]
+            cmd += ["-vf", ",".join(filters), "-af", af, *enc, "-t", f"{d:.3f}", part]
             print(f"\r  切り出し中 {k}/{len(clips)}", end="", file=sys.stderr, flush=True)
-            run(cmd)
+            run(cmd, cwd=tmpdir)
             parts.append(part)
         log("")
+        if ending and card:
+            parts.append(card_part("part_9999_ending.mp4", ending))
 
         list_file = os.path.join(tmpdir, "list.txt")
         with open(list_file, "w", encoding="utf-8") as f:
@@ -370,7 +516,7 @@ def render(clips: list[Clip], output: str, width: int, height: int, fps: float,
         joined = os.path.join(tmpdir, "joined.mp4")
         run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", list_file,
              "-c", "copy", joined])
-        total = sum(c.duration for c in clips)
+        total = sum(c.duration for c in clips) + title_secs * card * (bool(title) + bool(ending))
         out_fade = min(3.0, total / 4)
         log("  BGM を合成中...")
         bgm_chain = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_volume},"
@@ -393,7 +539,8 @@ def render(clips: list[Clip], output: str, width: int, height: int, fps: float,
 # --------------------------------------------------------------------------- #
 def save_list(clips: list[Clip], path: str) -> None:
     data = {
-        "説明": "start / end は秒。行を消したり数字を直したりしてから --list で読み込むと、その通りに書き出します。",
+        "説明": "start / end は秒。text に文字を入れるとそのカットの画面下にテロップが出ます（改行は \\n）。"
+                "行を消したり数字を直したりしてから --list で読み込むと、その通りに書き出します。",
         "clips": [asdict(c) | {"start_hms": fmt_time(c.start), "end_hms": fmt_time(c.end)} for c in clips],
     }
     with open(path, "w", encoding="utf-8") as f:
@@ -414,7 +561,7 @@ def load_list(path: str) -> list[Clip]:
         start, end = float(c["start"]), float(c["end"])
         if end <= start:
             sys.exit(f"エラー: {c['file']} の start({start}) が end({end}) 以上です")
-        clips.append(Clip(file, start, end, float(c.get("score", 0))))
+        clips.append(Clip(file, start, end, float(c.get("score", 0)), str(c.get("text", "") or "")))
     return clips
 
 
@@ -422,7 +569,7 @@ def print_clips(clips: list[Clip]) -> None:
     log(f"\n選ばれた場面 ({len(clips)} カット, 合計 {fmt_time(sum(c.duration for c in clips))})")
     for k, c in enumerate(clips, 1):
         log(f"  {k:2d}. {Path(c.file).name}  {fmt_time(c.start)} 〜 {fmt_time(c.end)}"
-            f"  ({c.duration:.1f}秒, スコア {c.score:+.2f})")
+            f"  ({c.duration:.1f}秒, スコア {c.score:+.2f})" + (f"  「{c.text}」" if c.text else ""))
 
 
 # --------------------------------------------------------------------------- #
@@ -453,6 +600,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--bgm", help="BGM にする音楽ファイル（ループします）")
     p.add_argument("--bgm-volume", type=float, default=0.35, help="BGM の音量（既定 0.35）")
     p.add_argument("--mute", action="store_true", help="元の音声を消して BGM だけにする")
+    p.add_argument("--title", default="", help="冒頭に出すタイトル（\\n で改行）")
+    p.add_argument("--ending", default="", help="最後に出す文字（例: ご参加ありがとうございました）")
+    p.add_argument("--title-secs", type=float, default=3.5, help="タイトル／エンディングの表示秒数（既定 3.5）")
+    p.add_argument("--card", action="store_true", help="タイトル／エンディングを映像に重ねず、黒背景の画面にする")
+    p.add_argument("--captions", nargs="+", metavar="文字",
+                   help="各カットの画面下テロップを順番に指定（\"\" で飛ばす）")
+    p.add_argument("--telop-size", type=float, default=1.0, help="テロップの大きさの倍率（既定 1.0）")
+    p.add_argument("--telop-box", action="store_true", help="画面下テロップに半透明の黒帯を敷く")
+    p.add_argument("--font", help="テロップのフォントファイル（既定: 自動で日本語フォントを探す）")
     p.add_argument("--size", type=parse_size, help="出力サイズ（例 1920x1080。既定: 最初の素材と同じ）")
     p.add_argument("--fps", type=float, help="出力フレームレート（既定: 最初の素材と同じ）")
     p.add_argument("--quality", type=int, default=20, help="画質 CRF（小さいほど高画質, 既定 20）")
@@ -486,6 +642,11 @@ def main(argv: list[str] | None = None) -> None:
         if not clips:
             sys.exit("エラー: 場面を選べませんでした（--skip-head / --skip-tail が長すぎませんか？）")
 
+    if args.captions:
+        if len(args.captions) > len(clips):
+            log(f"注意: テロップが {len(args.captions)} 個ありますが、カットは {len(clips)} 個です。余りは使いません")
+        for c, t in zip(clips, args.captions):
+            c.text = t
     print_clips(clips)
     if args.save_list:
         save_list(clips, args.save_list)
@@ -502,7 +663,9 @@ def main(argv: list[str] | None = None) -> None:
 
     log(f"\n書き出し: {output} ({width}x{height}, {fps:.2f}fps)")
     render(clips, output, width, height, fps, args.fade, args.bgm, args.bgm_volume,
-           args.mute, args.quality, args.preset)
+           args.mute, args.quality, args.preset, title=args.title, ending=args.ending,
+           title_secs=args.title_secs, card=args.card, font=args.font,
+           telop_scale=args.telop_size, telop_box=args.telop_box)
     log(f"\n完成しました: {output}")
 
 
